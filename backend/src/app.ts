@@ -26,10 +26,11 @@ import auditRoutes from './routes/audit';
 import { securityHeaders } from './middleware/security';
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(securityHeaders);
 
-// Allow frontend origin in both dev and production
+// Allow frontend origin in both dev and production (including same-origin Render/Vercel proxy hosts)
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:5000',
@@ -39,17 +40,34 @@ const allowedOrigins = [
   `http://localhost:${ENV.PORT}`,
   'https://career-launch-blue.vercel.app',
   process.env.FRONTEND_URL,
+  process.env.RENDER_EXTERNAL_URL,
 ].filter(Boolean) as string[];
 
-app.use(cors({
-  origin: (origin, callback) => {
-    // Allow requests with no origin (e.g. mobile apps, Postman)
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error(`CORS: origin ${origin} not allowed`));
-  },
-  credentials: true,
-}));
+app.use((req, res, next) => {
+  const host = req.get('host');
+  const forwardedHost = req.get('x-forwarded-host');
+  const forwardedProto = (req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const hostOrigin = host ? `${req.protocol}://${host}` : undefined;
+  const forwardedOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : undefined;
+
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests with no origin (e.g. mobile apps, Postman, curl)
+      if (!origin) return callback(null, true);
+      if (
+        allowedOrigins.includes(origin) ||
+        origin === hostOrigin ||
+        origin === forwardedOrigin ||
+        /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(origin) ||
+        /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)
+      ) {
+        return callback(null, true);
+      }
+      callback(new Error(`CORS: origin ${origin} not allowed`));
+    },
+    credentials: true,
+  })(req, res, next);
+});
 
 app.use(express.json());
 app.use(requestLogger);
